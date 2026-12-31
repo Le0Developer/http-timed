@@ -2,6 +2,8 @@ package main
 
 import (
 	"net/http"
+	"os"
+	"strings"
 	"time"
 )
 
@@ -106,7 +108,37 @@ var (
 </html>`)
 )
 
+func timeHandler(origins string) http.HandlerFunc {
+	allowed := make(map[string]bool)
+	for _, origin := range strings.Split(origins, ",") {
+		allowed[strings.TrimSpace(origin)] = true
+	}
+
+	return func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Cache-Control", "no-store")
+		h.Add("Vary", "Origin")
+		origin := r.Header.Get("Origin")
+		if origin != "" && (r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions) {
+			if allowed["*"] {
+				h.Set("Access-Control-Allow-Origin", "*")
+			} else if allowed[origin] {
+				h.Set("Access-Control-Allow-Origin", origin)
+			}
+		}
+		if r.Method == http.MethodOptions {
+			if h.Get("Access-Control-Allow-Origin") != "" {
+				h.Set("Access-Control-Allow-Methods", "GET, HEAD")
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Write([]byte(time.Now().UTC().Format(time.RFC3339Nano)))
+	}
+}
+
 func main() {
+	serveTime := timeHandler(os.Getenv("CORS_ALLOWED_ORIGINS"))
 	srv := http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("X-Robots-Tag", "noindex")
@@ -122,8 +154,7 @@ func main() {
 				w.Write([]byte(now))
 				w.Write(footer)
 			case "/_time":
-				w.Header().Set("Cache-Control", "no-store")
-				w.Write([]byte(time.Now().UTC().Format(time.RFC3339Nano)))
+				serveTime(w, r)
 			case "/robots.txt":
 				// no bots please
 				w.Header().Set("Cache-Control", "public, max-age=864000, immutable")
